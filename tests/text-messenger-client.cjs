@@ -9,6 +9,30 @@ const context={window:{},location:{origin:'https://panel.tamironline.com'},URL,F
  pending['conversations/20/messages']({messages:[{id:201,content:'new'}],has_more:false});await second;pending['conversations/10/messages']({messages:[{id:101,content:'old'}],has_more:false});await first;assert.equal(c.current.id,20);assert.equal(c.messages[0].id,201);
  c.current=null;c.messages=[];c.conversations=[{id:1,type:'saved'},{id:2,type:'group',can_send:false,display_name:'کانال'},{id:3,type:'private',can_send:true,display_name:'عضو'}];assert.equal(c.ordinaryConversations.length,2);assert.equal(c.forwardTargets.length,1);
  c.newMessage='<img onerror=alert(1)>';assert.equal(c.highlight(c.newMessage),'&lt;img onerror=alert(1)&gt;');c.current={id:2,can_send:false};let sent=false;c.api=async()=>{sent=true};await c.send();assert(!sent);
+ c.current={id:3,can_send:true};
+ c.newMessage='';
+ c.replyingTo={id:15};
+ const image=new File(['picture'],'photo.png',{type:'image/png'});
+ const document=new File(['report'],'report.pdf',{type:'application/pdf'});
+ const video=new File(['video'],'video.mp4',{type:'video/mp4'});
+ const pick=files=>c.pickFiles({target:{files,accept:'.png,.pdf',dataset:{maxFiles:'5',maxFileKb:'5120'},value:'selected'}});
+ pick([image,video]);pick([document]);
+ assert.deepEqual(Array.from(c.attachments,file=>file.name),['photo.png','report.pdf']);
+ c.api=async()=>{throw Error('network failure')};
+ await c.send();
+ assert.equal(c.attachments.length,2);
+ c.api=async(path,body)=>{
+  if(path==='conversations/3/messages'){
+   assert.deepEqual(body.getAll('files[]').map(file=>file.name),['photo.png','report.pdf']);
+   assert.equal(body.get('reply_to_id'),'15');
+   return {message:{id:202}};
+  }
+  return {};
+ };
+ await c.send();
+ assert.equal(c.attachments.length,0);
+ assert.equal(c.messages[0].id,202);
+ clearTimeout(c._noticeTimer);
  assert(!/getUserMedia|MediaRecorder|RTCPeerConnection|requestPermission|localStorage|stageMessengerFetch/.test(fs.readFileSync(__dirname+'/../public/js/text-messenger.js','utf8')));
  console.log('PASS client identity, stable avatars, photo sanitization, verified presence, navigation race, tabs, forwarding permissions, escaping, written-only transport');
 })().catch(e=>{console.error(e);process.exitCode=1});

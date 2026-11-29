@@ -157,7 +157,8 @@ Route::middleware(['auth', 'verified.mobile'])->prefix('admin')->name('admin.')-
         Route::post('/messages/{message}/star', [\App\Http\Controllers\Admin\TextMessengerController::class, 'star'])->name('star');
         Route::post('/messages/{message}/edit', [\App\Http\Controllers\Admin\TextMessengerController::class, 'edit'])->name('edit');
         Route::post('/messages/{message}/reaction', [\App\Http\Controllers\Admin\TextMessengerController::class, 'reaction'])->name('reaction');
-        Route::get('/messages/{message}/attachment', [\App\Http\Controllers\Admin\TextMessengerController::class, 'attachment'])->name('attachment');
+        Route::get('/messages/{message}/attachment/{index?}', [\App\Http\Controllers\Admin\TextMessengerController::class, 'attachment'])
+            ->whereNumber('index')->name('attachment');
     });
 
     // Chat System
