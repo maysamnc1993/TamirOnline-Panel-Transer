@@ -7,8 +7,8 @@ const norm=s=>String(s||'').normalize('NFKC').replace(/[يى]/g,'ی').replace(/�
 const trulyOnline=(u,now=Date.now())=>{const t=typeof u?.last_heartbeat==='number'?u.last_heartbeat:Date.parse(u?.last_heartbeat||'');return u?.presence_verified===true&&u?.connection_alive===true&&u?.presence_state==='active'&&Number.isFinite(t)&&t<=now+5000&&now-t<=35000};
 window.messengerTextUtils={normalize:norm,trulyOnline};
 window.textMessenger=function(){return {
- icon,currentUserId:null,sessionId:null,_loadSeq:0,_searchSeq:0,_polling:false,hasMore:false,loadingOlder:false,searchResults:[],users:[],conversations:[],messages:[],selfConversation:null,current:null,query:'',tab:'all',view:'chat',mobileChat:false,searchOpen:false,messageQuery:'',starredIds:[],stars:[],drafts:{},newMessage:'',replyingTo:null,editing:null,attachment:null,sending:false,dialog:null,targetQuery:'',forwarding:null,createType:'private',newName:'',selectedMembers:[],creating:false,preview:null,notice:'',reactionMessage:null,menuMessage:null,brokenPhotos:{},clock:Date.now(),_clockTimer:null,_noticeTimer:null,_draftTimer:null,_returnFocus:null,emojis:['👍','❤️','😂','👏','🔥','🙏'],tabs:[{id:'all',label:'همه'},{id:'private',label:'اعضا'},{id:'group',label:'گروه‌ها'},{id:'channel',label:'کانال‌ها'}],
- async api(path,body,method){const headers={Accept:'application/json','X-CSRF-TOKEN':document.querySelector('meta[name="csrf-token"]')?.content||''};if(body&&!(body instanceof FormData))headers['Content-Type']='application/json';const response=await fetch('/admin/messenger-api/'+path,{method:method||(body?'POST':'GET'),credentials:'same-origin',headers,...(body?{body:body instanceof FormData?body:JSON.stringify(body)}:{})});const data=await response.json();if(!response.ok)throw Error(data.error||data.message||'انجام عملیات ممکن نشد.');return data},
+ icon,currentUserId:null,sessionId:null,_loadSeq:0,_searchSeq:0,_polling:false,hasMore:false,loadingOlder:false,searchResults:[],users:[],conversations:[],messages:[],selfConversation:null,current:null,query:'',tab:'all',view:'chat',mobileChat:false,searchOpen:false,messageQuery:'',starredIds:[],stars:[],drafts:{},newMessage:'',replyingTo:null,editing:null,attachments:[],sending:false,dialog:null,targetQuery:'',forwarding:null,createType:'private',newName:'',selectedMembers:[],creating:false,preview:null,notice:'',reactionMessage:null,menuMessage:null,brokenPhotos:{},clock:Date.now(),_clockTimer:null,_noticeTimer:null,_draftTimer:null,_returnFocus:null,emojis:['👍','❤️','😂','👏','🔥','🙏'],tabs:[{id:'all',label:'همه'},{id:'private',label:'اعضا'},{id:'group',label:'گروه‌ها'},{id:'channel',label:'کانال‌ها'}],
+ async api(path,body,method){const headers={Accept:'application/json','X-CSRF-TOKEN':document.querySelector('meta[name="csrf-token"]')?.content||''};if(body&&!(body instanceof FormData))headers['Content-Type']='application/json';const response=await fetch('/admin/messenger-api/'+path,{method:method||(body?'POST':'GET'),credentials:'same-origin',headers,...(body?{body:body instanceof FormData?body:JSON.stringify(body)}:{})});if(response.status===413)throw Error('حجم کل فایل‌ها از حد مجاز سرور بیشتر است. فایل‌های کمتری انتخاب کنید.');const data=await response.json();if(!response.ok)throw Error(data.error||data.message||'انجام عملیات ممکن نشد.');return data},
  async init(){this.currentUserId=Number(this.$el.dataset.userId);this.sessionId=crypto.randomUUID();this.$el.closest('main')?.classList.add('text-messenger-main');try{const [u,c,s,d]=await Promise.all([this.api('users'),this.api('conversations'),this.api('messages/starred'),this.api('drafts')]);this.users=u.users||[];this.conversations=c.conversations||[];this.stars=s.messages||[];this.starredIds=this.stars.map(m=>m.id);this.drafts=d.drafts||{};this.selfConversation=(await this.api('conversations/self',{})).conversation;await this.heartbeat();this._clockTimer=setInterval(()=>{this.clock=Date.now();this.poll()},15000);this._visibility=()=>this.heartbeat();document.addEventListener('visibilitychange',this._visibility);this._pagehide=()=>this.leavePresence();window.addEventListener('pagehide',this._pagehide)}catch(e){this.tell(e.message)}},
  destroy(){clearInterval(this._clockTimer);clearTimeout(this._noticeTimer);clearTimeout(this._draftTimer);this.persistDraft();document.removeEventListener('visibilitychange',this._visibility);window.removeEventListener('pagehide',this._pagehide);this.leavePresence()},
  leavePresence(){if(!this.sessionId)return;fetch('/admin/messenger-api/presence',{method:'POST',credentials:'same-origin',keepalive:true,headers:{Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':document.querySelector('meta[name="csrf-token"]')?.content||''},body:JSON.stringify({session_id:this.sessionId,active:false})}).catch(()=>{})},
@@ -33,7 +33,7 @@ window.textMessenger=function(){return {
  async refresh(){const data=await this.api('conversations');this.conversations=data.conversations||[];if(this.current){const fresh=this.conversations.find(c=>c.id===this.current.id);if(fresh)this.current={...this.current,...fresh}}this.selfConversation=this.conversations.find(c=>c.type==='saved')||this.selfConversation},
  async selectRow(c){if(c.isContact)return this.startPrivate(c.user_id);return this.openConversation(this.conversations.find(v=>v.id===c.id)||c)},
  sameOriginImage(url){try{const u=new URL(url,location.origin);return u.origin===location.origin&&['http:','https:'].includes(u.protocol)}catch{return false}},
- async openConversation(c){if(!c)return;const seq=++this._loadSeq;clearTimeout(this._draftTimer);await this.persistDraft();if(seq!==this._loadSeq)return;this.current=c;this.current.unread_count=0;this.view='chat';this.mobileChat=true;this.searchOpen=false;this.messageQuery='';this.searchResults=[];this.messages=[];this.hasMore=false;this.replyingTo=null;this.editing=null;this.attachment=null;this.reactionMessage=null;this.newMessage=this.drafts[c.id]||'';try{const d=await this.api(`conversations/${c.id}/messages`);if(seq!==this._loadSeq)return;this.messages=d.messages||[];this.hasMore=!!d.has_more;this.$nextTick(()=>{this.toBottom();this.resizeComposer()})}catch(e){if(seq===this._loadSeq)this.tell(e.message)}},
+ async openConversation(c){if(!c)return;const seq=++this._loadSeq;clearTimeout(this._draftTimer);await this.persistDraft();if(seq!==this._loadSeq)return;this.current=c;this.current.unread_count=0;this.view='chat';this.mobileChat=true;this.searchOpen=false;this.messageQuery='';this.searchResults=[];this.messages=[];this.hasMore=false;this.replyingTo=null;this.editing=null;this.attachments=[];this.reactionMessage=null;this.newMessage=this.drafts[c.id]||'';try{const d=await this.api(`conversations/${c.id}/messages`);if(seq!==this._loadSeq)return;this.messages=d.messages||[];this.hasMore=!!d.has_more;this.$nextTick(()=>{this.toBottom();this.resizeComposer()})}catch(e){if(seq===this._loadSeq)this.tell(e.message)}},
  async loadOlder(){if(this.loadingOlder||!this.hasMore||!this.current)return;const seq=this._loadSeq,id=this.current.id;this.loadingOlder=true;try{const d=await this.api(`conversations/${id}/messages?before=${this.messages[0]?.id}`);if(seq!==this._loadSeq)return;const el=this.$refs.messages,oldHeight=el.scrollHeight,top=el.scrollTop;this.messages=[...(d.messages||[]),...this.messages];this.hasMore=!!d.has_more;this.$nextTick(()=>{el.scrollTop=el.scrollHeight-oldHeight+top})}catch(e){this.tell(e.message)}finally{this.loadingOlder=false}},
  async searchMessages(){const q=this.messageQuery.trim(),seq=++this._searchSeq,nav=this._loadSeq,id=this.current?.id;if(!q||this.view==='stars'){this.searchResults=[];return}try{const d=await this.api(`conversations/${id}/search?q=${encodeURIComponent(q)}`);if(seq===this._searchSeq&&nav===this._loadSeq&&q===this.messageQuery.trim())this.searchResults=d.messages||[]}catch(e){this.tell(e.message)}},
  async openSelf(){if(!this.selfConversation){try{this.selfConversation=(await this.api('conversations/self',{})).conversation}catch(e){return this.tell(e.message)}}return this.openConversation(this.selfConversation)},
@@ -42,13 +42,73 @@ window.textMessenger=function(){return {
  tell(message){this.notice=message;clearTimeout(this._noticeTimer);this._noticeTimer=setTimeout(()=>{this.notice=''},3200)},
  isStarred(m){return this.starredIds.includes(m.id)},async star(m){try{const data=await this.api(`messages/${m.id}/star`,{});this.starredIds=data.is_starred?[...new Set([...this.starredIds,m.id])]:this.starredIds.filter(id=>id!==m.id);m.is_starred=data.is_starred;if(this.view==='stars')this.stars=this.stars.filter(v=>this.starredIds.includes(v.id));this.tell(data.is_starred?'پیام ستاره‌دار شد.':'ستارهٔ پیام حذف شد.')}catch(e){this.tell(e.message)}},
  async react(m,emoji){try{const data=await this.api(`messages/${m.id}/reaction`,{emoji});m.reactions=data.reactions||[]}catch(e){this.tell(e.message)}},
- replyTo(m){if(this.view==='stars'){this.tell('برای پاسخ، ابتدا وارد گفتگوی اصلی شو.');return}this.editing=null;this.replyingTo=m;this.reactionMessage=null;this.$nextTick(()=>this.$refs.composer?.focus())},
- editMessage(m){if(!m.is_mine||this.view!=='chat')return;this.replyingTo=null;this.editing=m;this.newMessage=m.content||'';this.attachment=null;this.$nextTick(()=>{this.$refs.composer?.focus();this.resizeComposer()})},cancelContext(){if(this.editing)this.newMessage=this.drafts[this.current?.id]||'';this.editing=null;this.replyingTo=null;this.resizeComposer()},
+ replyTo(m){if(this.sending)return;if(this.view==='stars'){this.tell('برای پاسخ، ابتدا وارد گفتگوی اصلی شو.');return}this.editing=null;this.replyingTo=m;this.reactionMessage=null;this.$nextTick(()=>this.$refs.composer?.focus())},
+ editMessage(m){if(this.sending||!m.is_mine||this.view!=='chat')return;this.replyingTo=null;this.editing=m;this.newMessage=m.content||'';this.attachments=[];this.$nextTick(()=>{this.$refs.composer?.focus();this.resizeComposer()})},cancelContext(){if(this.sending)return;if(this.editing)this.newMessage=this.drafts[this.current?.id]||'';this.editing=null;this.replyingTo=null;this.resizeComposer()},
  saveDraft(){if(!this.current||this.editing)return;this.drafts[this.current.id]=this.newMessage;clearTimeout(this._draftTimer);this._draftTimer=setTimeout(()=>this.persistDraft(),300)},
  async persistDraft(){if(!this.current||this.editing)return;const id=this.current.id,content=this.newMessage;this.drafts[id]=content;try{await this.api('drafts',{conversation_id:id,content})}catch{}},
  resizeComposer(){this.$nextTick(()=>{const el=this.$refs.composer;if(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,130)+'px'}})},
- async send(){if(this.sending||!this.current||this.current.can_send===false||(!this.newMessage.trim()&&!this.attachment))return;this.sending=true;const destination=this.current.id,nav=this._loadSeq;try{if(this.editing){const data=await this.api(`messages/${this.editing.id}/edit`,{content:this.newMessage.trim()});if(nav!==this._loadSeq)return;const index=this.messages.findIndex(m=>m.id===this.editing.id);if(index>=0)this.messages.splice(index,1,data.message);this.editing=null;this.newMessage=this.drafts[this.current.id]||'';this.tell('ویرایش پیام ذخیره شد.')}else{let body;if(this.attachment){body=new FormData();body.append('file',this.attachment);body.append('type',this.attachment.type.startsWith('image/')?'image':'file');body.append('content',this.newMessage.trim());if(this.replyingTo)body.append('reply_to_id',this.replyingTo.id)}else body={content:this.newMessage.trim(),type:'text',reply_to_id:this.replyingTo?.id||null};const data=await this.api(`conversations/${destination}/messages`,body);if(this._loadSeq!==nav){this.drafts[destination]='';await this.api('drafts',{conversation_id:destination,content:''});await this.refresh();return}this.messages.push(data.message);this.newMessage='';this.attachment=null;this.replyingTo=null;if(this.$refs.fileInput)this.$refs.fileInput.value='';this.drafts[this.current.id]='';await this.api('drafts',{conversation_id:this.current.id,content:''});await this.refresh();this.$nextTick(()=>this.toBottom())}this.resizeComposer()}catch(e){this.tell(e.message)}finally{this.sending=false}},
- pickFile(event){const file=event.target.files?.[0];if(!file)return;if(/^(audio|video)\//i.test(file.type)||! /\.(png|jpe?g|webp|gif|pdf|txt|csv|docx?|xlsx?)$/i.test(file.name)){event.target.value='';return this.tell('فقط تصویر و سند مکتوب قابل ارسال است.')}if(file.size>5*1024*1024){event.target.value='';return this.tell('حداکثر حجم پیوست ۵ مگابایت است.')}this.attachment=file},
+ async send(){
+  if(this.sending||!this.current||this.current.can_send===false||(!this.newMessage.trim()&&!this.attachments.length))return;
+  this.sending=true;
+  const destination=this.current.id,nav=this._loadSeq;
+  try{
+   if(this.editing){
+    const data=await this.api(`messages/${this.editing.id}/edit`,{content:this.newMessage.trim()});
+    if(nav!==this._loadSeq)return;
+    const index=this.messages.findIndex(m=>m.id===this.editing.id);
+    if(index>=0)this.messages.splice(index,1,data.message);
+    this.editing=null;
+    this.newMessage=this.drafts[destination]||'';
+    this.tell('ویرایش پیام ذخیره شد.');
+   }else{
+    const content=this.newMessage.trim(),replyToId=this.replyingTo?.id||null;
+    let body={content,type:'text',reply_to_id:replyToId};
+    if(this.attachments.length){
+     body=new FormData();
+     for(const file of this.attachments)body.append('files[]',file);
+     body.append('content',content);
+     if(replyToId)body.append('reply_to_id',replyToId);
+    }
+    const {message}=await this.api(`conversations/${destination}/messages`,body);
+    if(nav===this._loadSeq){
+     if(!this.messages.some(item=>item.id===message.id))this.messages.push(message);
+     clearTimeout(this._draftTimer);
+     this.newMessage='';
+     this.attachments=[];
+     this.replyingTo=null;
+     this.$nextTick(()=>this.toBottom());
+    }
+    this.drafts[destination]='';
+    await this.api('drafts',{conversation_id:destination,content:''});
+    await this.refresh();
+   }
+   this.resizeComposer();
+  }catch(e){this.tell(e.message)}finally{this.sending=false}
+ },
+ pickFiles(event){
+  const input=event.target;
+  const files=Array.from(input.files||[]);
+  input.value='';
+  if(!files.length||this.sending||this.editing)return;
+
+  const extensions=input.accept.split(',');
+  const limit=Number(input.dataset.maxFiles);
+  const maxBytes=Number(input.dataset.maxFileKb)*1024;
+  const rejected=[];
+  for(const file of files){
+   const extension=file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+   if(/^(audio|video)\//i.test(file.type)||!extensions.includes(extension)){
+    rejected.push(`${file.name} (فرمت پشتیبانی نمی‌شود)`);
+   }else if(!file.size||file.size>maxBytes){
+    rejected.push(`${file.name} (حجم فایل خالی یا بیش از حد مجاز است)`);
+   }else if(this.attachments.length<limit){
+    this.attachments.push(file);
+   }else{
+    rejected.push(`${file.name} (سقف تعداد پیوست‌ها)`);
+   }
+  }
+  if(rejected.length)this.tell('فایل‌های اضافه‌نشده: '+rejected.join('، '));
+ },
  size(n){return n>1024*1024?(n/1024/1024).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'},
  highlight(text){const raw=String(text||''),q=this.messageQuery.trim();if(!q)return escape(raw);const pos=raw.toLocaleLowerCase().indexOf(q.toLocaleLowerCase());if(pos<0)return escape(raw);return escape(raw.slice(0,pos))+'<mark>'+escape(raw.slice(pos,pos+q.length))+'</mark>'+escape(raw.slice(pos+q.length))},
  toBottom(){const el=this.$refs.messages;if(el)el.scrollTop=el.scrollHeight},jump(id){const el=this.$refs.messages?.querySelector(`[data-message-id="${Number(id)}"]`);if(el)el.scrollIntoView({block:'center',behavior:'smooth'});else this.tell('پیام در این گفتگو پیدا نشد.')},

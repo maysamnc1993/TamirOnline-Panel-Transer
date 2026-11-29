@@ -58,6 +58,8 @@ Schema::create('message_reactions', function (Blueprint $t) {
 });
 $migration = require __DIR__.'/../database/migrations/2026_11_13_140000_create_text_messenger_features.php';
 $migration->up();
+$attachmentsMigration = require __DIR__.'/../database/migrations/2026_11_29_120000_add_additional_attachments_to_messages.php';
+$attachmentsMigration->up();
 for ($i = 1; $i <= 3; $i++) {
     DB::table('users')->insert(['id' => $i, 'first_name' => 'همکار '.$i]);
 }
@@ -167,12 +169,43 @@ loginAs(1);
 $audio = req(['content' => 'disguised upload']);
 $audio->files->set('file', Illuminate\Http\UploadedFile::fake()->create('note.txt', 1, 'audio/wav'));
 denied(fn () => $c->send($chat, $audio), 422, 'audio MIME rejected even with text extension');
+$mixed = req(['reply_to_id' => $msg['id']]);
+$mixed->files->set('files', [
+    Illuminate\Http\UploadedFile::fake()->createWithContent('photo.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO9sAAAAASUVORK5CYII=')),
+    Illuminate\Http\UploadedFile::fake()->createWithContent('sample.pdf', "%PDF-1.4\n%%EOF"),
+]);
+$count = $chat->messages()->count();
+$bundle = data($c->send($chat, $mixed))['message'];
+check($chat->messages()->count() === $count + 1 && $bundle['reply_to']['id'] === $msg['id'], 'a mixed attachment batch is stored in one message with its reply');
+check(array_column($bundle['attachments'], 'file_name') === ['photo.png', 'sample.pdf'], 'all attachment names persist in selection order');
+check(array_column($bundle['attachments'], 'type') === ['image', 'file'], 'mixed files keep distinct display types');
+check($bundle['file_url'] === $bundle['attachments'][0]['file_url'] && str_ends_with($bundle['attachments'][1]['file_url'], '/attachment/1'), 'primary URL stays compatible and extra files have distinct URLs');
+loginAs(2);
+$storedBundle = Message::find($bundle['id']);
+check($c->attachment($storedBundle, 1)->getStatusCode() === 200, 'recipient can download the second file');
+$forwardedBundle = data($c->send(Conversation::find($self2['id']), req(['forwarded_from' => $bundle['id']])))['message'];
+check(array_column($forwardedBundle['attachments'], 'file_name') === ['photo.png', 'sample.pdf'], 'forwarding preserves the full batch');
+denied(fn () => $c->attachment($storedBundle, 2), 404, 'out-of-range attachment returns not found');
+loginAs(3);
+denied(fn () => $c->attachment($storedBundle, 1), 403, 'outsider cannot download indexed attachment');
+loginAs(1);
+$invalidBundle = req(['content' => 'متن همراه فایل']);
+$invalidBundle->files->set('files', [
+    Illuminate\Http\UploadedFile::fake()->createWithContent('note.txt', 'written document'),
+    Illuminate\Http\UploadedFile::fake()->create('big.pdf', 5121, 'application/pdf'),
+]);
+denied(fn () => $c->send($chat, $invalidBundle), 422, 'oversized file rejects the entire batch');
+$tooMany = req();
+$tooMany->files->set('files', array_fill(0, TextMessengerController::MAX_ATTACHMENTS + 1, $mixed->file('files.0')));
+denied(fn () => $c->send($chat, $tooMany), 422, 'server rejects too many attachments');
+check($chat->messages()->count() === $count + 1, 'rejected batch creates no message');
 $legacy = Request::create('/admin/chat/conversations/'.$own->id.'/pin/personal', 'POST');
 $route = new Illuminate\Routing\Route('POST', 'admin/chat/conversations/{conversation}/pin/personal', fn () => null);
 $route->bind($legacy);
 $route->setParameter('conversation', $own);
 $legacy->setRouteResolver(fn () => $route);
 check($middleware->handle($legacy, fn () => null)->status() === 403, 'personal space cannot be unpinned through legacy endpoint');
+$attachmentsMigration->down();
 $migration->down();
 check(! Schema::hasTable('message_stars') && Schema::hasTable('messages'), 'rollback leaves existing messages intact');
 echo "$checks integration checks passed.\n";

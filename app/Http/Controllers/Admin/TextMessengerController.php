@@ -15,6 +15,12 @@ use Illuminate\Validation\Rule;
 
 class TextMessengerController extends Controller
 {
+    public const ATTACHMENT_EXTENSIONS = 'jpg,jpeg,png,gif,webp,pdf,txt,csv,doc,docx,xls,xlsx,ppt,pptx,zip';
+
+    public const MAX_ATTACHMENTS = 5;
+
+    public const MAX_ATTACHMENT_KB = 5120;
+
     private function authorizeConversation(Conversation $conversation): void
     {
         abort_unless($conversation->activeParticipants()->where('users.id', auth()->id())->exists(), 403);
@@ -36,6 +42,23 @@ class TextMessengerController extends Controller
             ->whereDoesntHave('conversation.savedSpace', fn ($q) => $q->where('user_id', '!=', $uid));
     }
 
+    private function messageAttachments(Message $message): array
+    {
+        if (! $message->file_path || in_array($message->type, ['audio', 'video', 'voice'], true)) {
+            return [];
+        }
+
+        return [
+            [
+                'path' => $message->file_path,
+                'name' => $message->file_name,
+                'size' => $message->file_size,
+                'type' => $message->type,
+            ],
+            ...($message->additional_attachments ?? []),
+        ];
+    }
+
     private function payload(Message $message, array $starIds = [], array $readIds = []): array
     {
         $legacyMedia = in_array($message->type, ['audio', 'video', 'voice'], true);
@@ -50,12 +73,27 @@ class TextMessengerController extends Controller
             $reply = null;
         }
 
+        $attachments = [];
+        foreach ($this->messageAttachments($message) as $index => $attachment) {
+            $parameters = ['message' => $message];
+            if ($index > 0) {
+                $parameters['index'] = $index;
+            }
+            $attachments[] = [
+                'type' => $attachment['type'],
+                'file_name' => $attachment['name'],
+                'file_size' => $attachment['size'],
+                'file_url' => route('admin.messenger-api.attachment', $parameters),
+            ];
+        }
+
         return [
             'id' => $message->id, 'conversation_id' => $message->conversation_id,
             'content' => $legacyMedia ? '[رسانهٔ قدیمی؛ ارسال صوت و ویدئو غیرفعال است]'.($message->body ? "\n".$message->body : '') : $message->body,
             'type' => $legacyMedia ? 'system' : $message->type,
             'file_name' => $message->file_name, 'file_size' => $message->file_size,
-            'file_url' => ! $legacyMedia && $message->file_path ? route('admin.messenger-api.attachment', $message) : null,
+            'file_url' => $attachments[0]['file_url'] ?? null,
+            'attachments' => $attachments,
             'sender_id' => $message->user_id, 'sender_name' => $message->user?->full_name ?? 'کاربر',
             'sender_avatar' => $message->user?->avatar_url, 'is_mine' => (int) $message->user_id === (int) auth()->id(),
             'is_read' => in_array($message->id, $readIds, true),
@@ -120,7 +158,8 @@ class TextMessengerController extends Controller
                 'avatar' => $self ? null : ($c->isPrivate() ? $other?->avatar_url : ($c->avatar ? asset('storage/'.$c->avatar) : null)),
                 'member_ids' => $c->activeParticipants->pluck('id')->map(fn ($id) => (int) $id)->all(),
                 'unread_count' => $self ? 0 : $c->getUnreadCount($uid),
-                'last_message' => $c->latestMessage?->body ?? '', 'last_message_time' => $c->latestMessage?->created_at?->diffForHumans() ?? '',
+                'last_message' => $c->latestMessage?->body ?: ($c->latestMessage?->file_name ?? ''),
+                'last_message_time' => $c->latestMessage?->created_at?->diffForHumans() ?? '',
                 'last_message_at' => $c->latestMessage?->created_at?->timestamp ?? 0,
                 'last_message_id' => $c->latestMessage?->id ?? 0,
                 'can_send' => $c->canSendMessage($uid), 'is_pinned_personal' => $self,
@@ -182,12 +221,24 @@ class TextMessengerController extends Controller
     {
         $this->authorizeConversation($conversation);
         abort_unless($conversation->canSendMessage(auth()->id()), 403, 'ارسال پیام در این گفتگو مجاز نیست.');
+        $fileRules = [
+            'file', 'max:'.self::MAX_ATTACHMENT_KB,
+            'mimes:'.self::ATTACHMENT_EXTENSIONS, 'extensions:'.self::ATTACHMENT_EXTENSIONS,
+        ];
         $data = $request->validate([
             'content' => 'nullable|string|max:12000', 'caption' => 'nullable|string|max:12000',
             'type' => ['nullable', Rule::in(['text', 'file', 'image'])],
-            'file' => 'nullable|file|max:5120|mimes:jpg,jpeg,png,gif,webp,pdf,txt,csv,doc,docx,xls,xlsx',
+            'file' => ['nullable', 'prohibits:files,forwarded_from', ...$fileRules],
+            'files' => ['sometimes', 'array', 'list', 'min:1', 'max:'.self::MAX_ATTACHMENTS, 'prohibits:forwarded_from'],
+            'files.*' => ['required', ...$fileRules],
             'reply_to_id' => ['nullable', 'integer', Rule::exists('messages', 'id')->where('conversation_id', $conversation->id)->whereNull('deleted_at')],
             'forwarded_from' => ['nullable', 'integer'],
+        ], [
+            'files.max' => 'حداکثر ۵ فایل در هر پیام قابل ارسال است.',
+            'file.max' => 'حجم هر فایل پیوست باید حداکثر ۵ مگابایت باشد.',
+            'files.*.max' => 'حجم هر فایل پیوست باید حداکثر ۵ مگابایت باشد.',
+            'file.mimes' => 'فرمت فایل پیوست پشتیبانی نمی‌شود.',
+            'files.*.mimes' => 'فرمت یکی از فایل‌های پیوست پشتیبانی نمی‌شود.',
         ]);
         $body = trim($data['content'] ?? $data['caption'] ?? '');
         $source = null;
@@ -197,24 +248,41 @@ class TextMessengerController extends Controller
             abort_if(in_array($source->type, ['audio', 'video', 'voice'], true), 422, 'رسانهٔ صوتی و تصویری قابل ارسال نیست.');
             $body = $source->body ?? '';
         }
-        abort_unless($body !== '' || $request->hasFile('file') || $source?->file_path, 422, 'متن یا سند پیام را وارد کنید.');
-        $path = $source?->file_path;
-        $name = $source?->file_name;
-        $size = $source?->file_size;
-        $type = $source?->type ?? 'text';
-        if ($request->hasFile('file')) {
-            $file = $request->file('file');
-            abort_if(preg_match('/^(audio|video)\//i', $file->getMimeType() ?? ''), 422, 'فقط تصویر و سند مکتوب قابل ارسال است.');
-            $path = $file->store('text-chat', 'local');
-            $name = $file->getClientOriginalName();
-            $size = $file->getSize();
-            $type = str_starts_with($file->getMimeType() ?? '', 'image/') ? 'image' : 'file';
+        $files = $data['files'] ?? (isset($data['file']) ? [$data['file']] : []);
+        $attachments = $source ? $this->messageAttachments($source) : [];
+        abort_unless($body !== '' || $files || $attachments, 422, 'متن یا فایل پیام را وارد کنید.');
+
+        $storedPaths = [];
+        try {
+            foreach ($files as $file) {
+                $mime = $file->getMimeType() ?? '';
+                abort_if(preg_match('/^(audio|video)\//i', $mime), 422, 'ارسال فایل صوتی و ویدئویی مجاز نیست.');
+                $path = $file->store('text-chat', 'local');
+                abort_unless($path, 500, 'ذخیرهٔ فایل انجام نشد. دوباره تلاش کنید.');
+                $storedPaths[] = $path;
+                $attachments[] = [
+                    'path' => $path,
+                    'name' => $file->getClientOriginalName(),
+                    'size' => $file->getSize(),
+                    'type' => str_starts_with($mime, 'image/') ? 'image' : 'file',
+                ];
+            }
+
+            // Keep the first attachment in the original fields for older clients and URLs.
+            $first = array_shift($attachments);
+            $message = Message::create([
+                'conversation_id' => $conversation->id, 'user_id' => auth()->id(), 'body' => $body,
+                'type' => $first['type'] ?? $source?->type ?? 'text',
+                'file_path' => $first['path'] ?? null, 'file_name' => $first['name'] ?? null, 'file_size' => $first['size'] ?? null,
+                'additional_attachments' => $attachments ?: null,
+                'reply_to_id' => $data['reply_to_id'] ?? null, 'forwarded_from' => $source?->id,
+            ]);
+        } catch (\Throwable $e) {
+            if ($storedPaths) {
+                Storage::disk('local')->delete($storedPaths);
+            }
+            throw $e;
         }
-        $message = Message::create([
-            'conversation_id' => $conversation->id, 'user_id' => auth()->id(), 'body' => $body,
-            'type' => $type, 'file_path' => $path, 'file_name' => $name, 'file_size' => $size,
-            'reply_to_id' => $data['reply_to_id'] ?? null, 'forwarded_from' => $source?->id,
-        ]);
         $message = $this->messageQuery()->findOrFail($message->id);
 
         return response()->json(['message' => $this->payload($message)]);
@@ -321,13 +389,15 @@ class TextMessengerController extends Controller
         return app(ChatController::class)->toggleReaction($message, $request);
     }
 
-    public function attachment(Message $message)
+    public function attachment(Message $message, int $index = 0)
     {
         $this->authorizeConversation($message->conversation);
-        abort_if(! $message->file_path || in_array($message->type, ['audio', 'video', 'voice'], true), 404);
-        $disk = str_starts_with($message->file_path, 'text-chat/') ? 'local' : 'public';
-        abort_unless(Storage::disk($disk)->exists($message->file_path), 404);
+        $attachment = $this->messageAttachments($message)[$index] ?? null;
+        abort_unless($attachment, 404);
+        $path = $attachment['path'];
+        $disk = Storage::disk(str_starts_with($path, 'text-chat/') ? 'local' : 'public');
+        abort_unless($disk->exists($path), 404);
 
-        return Storage::disk($disk)->response($message->file_path, $message->file_name, ['X-Content-Type-Options' => 'nosniff'], $message->type === 'image' ? 'inline' : 'attachment');
+        return $disk->response($path, $attachment['name'], ['X-Content-Type-Options' => 'nosniff'], $attachment['type'] === 'image' ? 'inline' : 'attachment');
     }
 }

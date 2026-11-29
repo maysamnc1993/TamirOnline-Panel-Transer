@@ -23,13 +23,17 @@ class Message extends Model
         'file_path',
         'file_name',
         'file_size',
+        'additional_attachments',
         'reply_to_id',
         'forwarded_from',
     ];
 
     protected $casts = [
         'file_size' => 'integer',
+        'additional_attachments' => 'array',
     ];
+
+    protected $hidden = ['additional_attachments'];
 
     // Relations
     public function conversation(): BelongsTo
