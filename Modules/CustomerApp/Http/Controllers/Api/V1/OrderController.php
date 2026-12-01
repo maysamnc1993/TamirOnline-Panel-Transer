@@ -231,32 +231,32 @@ class OrderController extends Controller
     public function cancel(CancelOrderRequest $request, int $id): JsonResponse
     {
         $customer = $this->customer($request);
-        $order = $this->find($customer->id, $id);
-
-        // فقط وضعیت‌های قبل از شروع کار قابل لغو هستند
-        $allowed = [OrderStatus::New, OrderStatus::Coordinated, OrderStatus::Open];
-        if (! in_array($order->status, $allowed, true)) {
-            return response()->json([
-                'message' => 'این سفارش در وضعیت فعلی قابل لغو نیست.',
-                'code' => 'cannot_cancel',
-            ], 409);
-        }
-
         $data = $request->validated();
-        $reasonText = $this->resolveReasonText((int) $data['reason_id'], $data['reason_other'] ?? null);
 
-        $order->forceFill([
-            'status' => OrderStatus::Cancelled,
-            'cancel_reason' => $reasonText,
-            'cancel_reason_id' => (int) $data['reason_id'],
-        ])->save();
+        return DB::transaction(function () use ($customer, $id, $data): JsonResponse {
+            $order = $this->find($customer->id, $id, forUpdate: true);
 
-        $order->load(['device:id,name,slug,icon', 'brand:id,name,slug']);
+            if ($order->status !== OrderStatus::New) {
+                return response()->json([
+                    'message' => 'این سفارش در وضعیت فعلی قابل لغو نیست.',
+                    'code' => 'cannot_cancel',
+                ], 409);
+            }
 
-        return response()->json([
-            'message' => 'سفارش لغو شد.',
-            'data' => (new OrderResource($order))->resolve(),
-        ]);
+            $reasonText = $this->resolveReasonText((int) $data['reason_id'], $data['reason_other'] ?? null);
+            $order->forceFill([
+                'status' => OrderStatus::Cancelled,
+                'cancel_reason' => $reasonText,
+                'cancel_reason_id' => (int) $data['reason_id'],
+            ])->save();
+
+            $order->load(['device:id,name,slug,icon', 'brand:id,name,slug']);
+
+            return response()->json([
+                'message' => 'سفارش لغو شد.',
+                'data' => (new OrderResource($order))->resolve(),
+            ]);
+        });
     }
 
     /**
@@ -319,12 +319,17 @@ class OrderController extends Controller
         return $user;
     }
 
-    private function find(int $customerId, int $id): Order
+    private function find(int $customerId, int $id, bool $forUpdate = false): Order
     {
-        $order = Order::query()
+        $query = Order::query()
             ->where('id', $id)
-            ->where('customer_id', $customerId)
-            ->first();
+            ->where('customer_id', $customerId);
+
+        if ($forUpdate) {
+            $query->lockForUpdate();
+        }
+
+        $order = $query->first();
         if (! $order) {
             abort(404, 'سفارش یافت نشد.');
         }
