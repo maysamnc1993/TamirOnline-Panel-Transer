@@ -8,6 +8,7 @@ use Modules\CRM\Http\Controllers\CustomerController;
 use Modules\CRM\Http\Controllers\DeviceBrandPageController;
 use Modules\CRM\Http\Controllers\DeviceCategoryController;
 use Modules\CRM\Http\Controllers\DeviceController;
+use Modules\CRM\Http\Controllers\DevicePageDraftController;
 use Modules\CRM\Http\Controllers\ImpersonateController;
 use Modules\CRM\Http\Controllers\InvoiceController;
 use Modules\CRM\Http\Controllers\LegacyImportController;
@@ -118,6 +119,8 @@ Route::middleware(['auth'])->prefix('admin/crm')->name('crm.')->group(function (
         Route::get('devices/create', [DeviceController::class, 'create'])->name('devices.create');
         Route::post('devices', [DeviceController::class, 'store'])->name('devices.store');
         Route::get('devices/{device}/edit', [DeviceController::class, 'edit'])->name('devices.edit');
+        Route::get('devices/{device}/page-draft', [DevicePageDraftController::class, 'edit'])->name('devices.draft.edit');
+        Route::put('devices/{device}/page-draft', [DevicePageDraftController::class, 'update'])->name('devices.draft.update');
         Route::put('devices/{device}', [DeviceController::class, 'update'])->name('devices.update');
         Route::put('devices/{device}/toggle/{flag}', [DeviceController::class, 'toggle'])->whereIn('flag', ['is_active', 'is_featured'])->name('devices.toggle');
         Route::delete('devices/{device}', [DeviceController::class, 'destroy'])->name('devices.destroy');

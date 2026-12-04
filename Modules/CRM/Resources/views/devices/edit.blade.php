@@ -52,6 +52,7 @@
     </div>
 
     <div class="p-4 lg:p-6">
+        @include('crm::devices._version-nav', ['isDraft' => false])
         <div class="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-6">
             <aside class="hidden lg:block">
                 <div class="sticky top-24">
