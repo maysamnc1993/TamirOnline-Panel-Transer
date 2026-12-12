@@ -591,16 +591,3 @@ Route::prefix('tech')->name('tech.')->group(function () {
     // session.tech_impersonator_user_id کار می‌کند.
     Route::post('impersonate/leave', [ImpersonateController::class, 'leave'])->name('impersonate.leave');
 });
-
-
-// Separate authenticated browser session. No machine token, no public CRM lookup.
-Route::prefix('admin/crm/voice-desk')->name('crm.voice.')
-    ->middleware(['auth', 'verified.mobile', 'can:view-crm-customers', 'can:view-crm-orders', 'can:create-crm-order'])
-    ->controller(\Modules\CRM\Http\Controllers\VoiceDeskController::class)
-    ->group(function () {
-        Route::get('/', 'desk')->name('desk');
-        Route::post('/lookup', 'lookup')->middleware('throttle:30,1')->name('lookup');
-        Route::post('/prepare', 'prepare')->middleware('throttle:15,1')->name('prepare');
-        Route::get('/draft/{ref}', 'draft')->whereUuid('ref')->name('draft');
-        Route::get('/receipt/{ref}', 'receipt')->whereUuid('ref')->name('receipt');
-    });

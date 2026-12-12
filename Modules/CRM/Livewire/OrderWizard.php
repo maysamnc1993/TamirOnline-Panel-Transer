@@ -6,10 +6,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
-use Livewire\Attributes\Locked;
-use Illuminate\Support\Facades\Cache;
-use Modules\CRM\Http\Controllers\VoiceDeskController;
-use Modules\CRM\Support\VoicePhone;
 use Livewire\Component;
 use Modules\CRM\Enums\OrderStatus;
 use Modules\CRM\Enums\SmsTrigger;
@@ -88,32 +84,8 @@ class OrderWizard extends Component
         4 => ['label' => '۱۸ تا ۲۱ شب',  'start' => '18:00:00'],
     ];
 
-    #[Locked]
-    public ?string $voiceReference = null;
-
-    #[Locked]
-    public ?string $voiceToken = null;
-
-    public function mount(?int $customerId = null, ?string $voiceReference = null): void
+    public function mount(?int $customerId = null): void
     {
-        if ($voiceReference !== null) {
-            $context = VoiceDeskController::context($voiceReference);
-            $this->voiceReference = $voiceReference;
-            $this->voiceToken = $context['token'];
-            if ($context['id']) {
-                $this->selectCustomer($context['id']);
-            } else {
-                $this->showNewCustomerForm = true;
-                $this->newMobile = $context['phone'];
-            }
-            $this->isOrderable = $context['mode'] === 'order';
-            $this->objectionDescription = $context['summary'];
-            if (!$this->isOrderable) {
-                $this->leadNotes = $context['summary'];
-                $this->address = '';
-            }
-            return;
-        }
         if ($customerId) {
             $customer = Customer::find($customerId);
             if ($customer) {
@@ -587,48 +559,7 @@ class OrderWizard extends Component
 
     public function submit(): void
     {
-        $voiceLock = null;
-        if ($this->voiceReference !== null) {
-            abort_unless(auth()->user()?->can('create-crm-order') && auth()->user()->can('view-crm-customers') && auth()->user()->can('view-crm-orders'), 403);
-            $voiceLock = Cache::lock('voice-write:'.$this->voiceReference, 120);
-            if (!$voiceLock->get()) {
-                $this->addError('submit', 'ثبت این تماس در حال انجام است.');
-                return;
-            }
-        }
         try {
-            if ($this->voiceReference !== null) {
-                $context = VoiceDeskController::context($this->voiceReference);
-                if (VoiceDeskController::saved($this->voiceReference)) {
-                    $this->redirect(route('crm.voice.receipt', $this->voiceReference), navigate: false);
-                    return;
-                }
-                if ($context['token'] !== $this->voiceToken) {
-                    $this->addError('submit', 'پیش‌نویس تماس تغییر کرده است. فرم جدید را باز کنید.');
-                    return;
-                }
-                if ($context['id']) {
-                    $customer = Customer::find($context['id']);
-                    if (!$customer || !$customer->isActive() || $this->showNewCustomerForm ||
-                        $this->customerId !== $context['id'] || !in_array($context['phone'], [
-                            VoicePhone::canonical((string)$customer->mobile), VoicePhone::canonical((string)$customer->phone)
-                        ], true)) {
-                        $this->addError('submit', 'شماره یا مشتری تغییر کرده است. جست‌وجو را در چتربان تکرار کنید.');
-                        return;
-                    }
-                } else {
-                    if (!$this->showNewCustomerForm || VoicePhone::canonical($this->newMobile) !== $context['phone']
-                        || Customer::whereIn('mobile',VoicePhone::variants($context['phone']))->exists()) {
-                        $this->addError('submit', 'شماره تغییر کرده یا مشتری قبلاً ثبت شده است. دوباره جست‌وجو کنید.');
-                        return;
-                    }
-                    $this->newMobile = $context['phone'];
-                }
-                if ($context['mode'] === 'lead' && ($this->isOrderable || collect($this->extraDevices)->contains(fn($d)=>$d['is_orderable'] ?? true))) {
-                    $this->addError('submit', 'برای تبدیل تماس به سفارش، از چتربان سفارش را با تأیید مشتری انتخاب کنید.');
-                    return;
-                }
-            }
             // resolve داخل بدنه تا DI روی Livewire action نشکند
             $smsNotifier = app(OrderSmsNotifier::class);
 
@@ -741,11 +672,11 @@ class OrderWizard extends Component
                         'order_id'    => $o->id,
                         'from_status' => null,
                         'to_status'   => $o->status instanceof OrderStatus ? $o->status->value : $o->status,
-                        'note'        => $this->voiceReference !== null ? ('چتربان / '.$this->voiceReference) : ($isOrderable
+                        'note'        => $isOrderable
                             ? (count($allDevices) > 1
                                 ? 'ثبت اولیه سفارش از ویزارد (یکی از ' . count($allDevices) . ' دستگاه)'
                                 : 'ثبت اولیه سفارش از ویزارد')
-                            : 'ثبت لید (تماس غیرقابل سفارش) از ویزارد'),
+                            : 'ثبت لید (تماس غیرقابل سفارش) از ویزارد',
                         'changed_by'  => auth()->id(),
                         'created_at'  => now(),
                     ]);
@@ -766,11 +697,6 @@ class OrderWizard extends Component
                 }
             }
 
-            if ($this->voiceReference !== null) {
-                $this->dispatch('wizard-leaving-allowed');
-                $this->redirect(route('crm.voice.receipt', $this->voiceReference), navigate: false);
-                return;
-            }
             $order = $createdOrders[0]; // برای redirect به اولین سفارش
             $count = count($createdOrders);
             session()->flash('success',
@@ -802,13 +728,7 @@ class OrderWizard extends Component
                 'file' => $e->getFile() . ':' . $e->getLine(),
                 'trace' => $e->getTraceAsString(),
             ]);
-            if ($this->voiceReference !== null) {
-                $this->addError('submit', 'نتیجه ثبت را بررسی کنید. برای جلوگیری از تکرار از همین فرم اقدام کنید.');
-            } else {
-                $this->addError('submit', 'خطا در ثبت سفارش: ' . $e->getMessage());
-            }
-        } finally {
-            if ($voiceLock) $voiceLock->release();
+            $this->addError('submit', 'خطا در ثبت سفارش: ' . $e->getMessage());
         }
     }
 
