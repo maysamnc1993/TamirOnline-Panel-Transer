@@ -1123,6 +1123,12 @@
                 </div>
                 @endcan
 
+                @if(\App\Support\CallRoom::allowed(auth()->user()) && Route::has('callroom.index'))
+                <a href="{{ route('callroom.index') }}" class="sidebar-menu-item mt-3 {{ request()->routeIs('callroom.*') ? 'sidebar-menu-item-active' : '' }}">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 14v-2a9 9 0 0118 0v5a4 4 0 01-4 4h-5M3 12h4v6H5a2 2 0 01-2-2zm18 0h-4v6h3"/></svg>
+                    اتاق فرمان مرکز تماس
+                </a>
+                @endif
             </nav>
 
             <!-- User Info at Bottom -->
